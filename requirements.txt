@@ -1,0 +1,9 @@
+# Core runtime dependencies
+websocket-client>=1.6
+requests>=2.31
+
+# Optional: WebView2 desktop shell, system tray & PyInstaller packaging
+# pywebview>=6.0
+# pystray>=0.19
+# Pillow>=10.0
+# pyinstaller>=6.0

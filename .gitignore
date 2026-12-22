@@ -1,0 +1,33 @@
+# Runtime data & local profiles (never commit)
+data/
+udB/
+
+# Built-in Chromium kernels (~800MB)
+kernels/
+
+# Local analysis / reverse-engineering scratch scripts
+tools/
+
+# Build / packaging outputs
+build/
+dist/
+*.spec
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Logs & temp files
+*.tmp
+*.log
+
+# IDE / OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

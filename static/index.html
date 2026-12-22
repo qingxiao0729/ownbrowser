@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OwnBrowser · 我的指纹浏览器</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <circle cx="12" cy="11" r="2.5"/>
+      </svg>
+    </span>
+    Own<span>Browser</span>
+  </div>
+  <div class="sub" data-i18n="app.sub">自建指纹浏览器 · 本地 Chromium 实例</div>
+  <div class="spacer"></div>
+  <button type="button" id="btn-top-open-data" class="btn ghost sm desktop-only hidden" data-i18n="btn.open_data">打开数据目录</button>
+  <select id="lang-switch" class="lang-switch" aria-label="Language">
+    <option value="zh-CN">中文</option>
+    <option value="en-US">English</option>
+  </select>
+  <div id="health" class="health">连接中…</div>
+</header>
+
+<nav class="topnav" aria-label="主导航">
+  <button type="button" class="topnav-btn active" data-view="profiles" data-i18n="nav.profiles">环境管理</button>
+  <button type="button" class="topnav-btn" data-view="scheduler" data-i18n="nav.scheduler">计划任务</button>
+  <button type="button" class="topnav-btn" data-view="automation" data-i18n="nav.automation">自动化 API</button>
+  <button type="button" class="topnav-btn" data-view="mcp" data-i18n="nav.mcp">MCP</button>
+  <button type="button" class="topnav-btn" data-view="proxies" data-i18n="nav.proxies">代理库</button>
+  <button type="button" class="topnav-btn" data-view="extensions" data-i18n="nav.extensions">扩展</button>
+  <button type="button" class="topnav-btn" data-view="backups" data-i18n="nav.backups">备份</button>
+  <button type="button" class="topnav-btn" data-view="storage" data-i18n="nav.storage">存储</button>
+  <button type="button" class="topnav-btn" data-view="trash" data-i18n="nav.trash">回收站</button>
+  <button type="button" class="topnav-btn" data-view="window-sync" data-i18n="nav.window-sync">窗口同步</button>
+  <button type="button" class="topnav-btn" data-view="kernels" data-i18n="nav.kernels">内核管理</button>
+  <button type="button" class="topnav-btn" data-view="diagnostics" data-i18n="nav.diagnostics">诊断</button>
+</nav>
+
+<main id="view-profiles">
+  <aside class="sidebar">
+    <div class="side-head">
+      <span>配置（Profiles）</span>
+      <button type="button" id="btn-new" class="btn primary sm">＋ 新建</button>
+    </div>
+    <div class="side-search">
+      <input id="profile-search" type="search" placeholder="筛选环境（名称 / 时区 / 标签）…" aria-label="筛选环境">
+    </div>
+    <div id="profile-list" class="plist"></div>
+    <div class="side-foot">
+      <span id="profile-count" class="side-count"></span>
+      <button type="button" id="btn-refresh" class="btn ghost sm">刷新</button>
+    </div>
+  </aside>
+
+  <section class="content">
+    <div id="empty" class="empty">左侧选择一个配置，或点「＋ 新建」。</div>
+    <div id="editor" class="editor hidden">
+      <div class="editor-head">
+        <div class="titles">
+          <input id="p-name" class="name-input" placeholder="配置名称">
+          <div class="meta" id="p-meta"></div>
+        </div>
+        <div class="actions">
+          <button type="button" id="btn-launch" class="btn primary">启动</button>
+          <button type="button" id="btn-close" class="btn">关闭</button>
+          <button type="button" id="btn-probe" class="btn">检测指纹</button>
+          <button type="button" id="btn-save" class="btn">保存</button>
+          <button type="button" id="btn-dup" class="btn ghost">复制</button>
+          <span class="act-sep" aria-hidden="true"></span>
+          <button type="button" id="btn-trash" class="btn ghost" title="移入回收站（可还原）">移入回收站</button>
+          <button type="button" id="btn-del" class="btn danger ghost" title="连同浏览器数据彻底删除，不可恢复">彻底删除</button>
+        </div>
+      </div>
+
+      <div id="status-bar" class="statusbar"></div>
+
+      <nav class="tabs" role="tablist" aria-label="配置项分类">
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="basic">身份与语言</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hardware">屏幕与硬件</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="graphics">图形与音频</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="network">代理与网络</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="kernel">内核指纹</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="extras">扩展与 Cookie</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="raw">JSON</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="probe">探测结果</button>
+      </nav>
+
+      <div class="tabpanes">
+        <div class="pane" data-pane="basic">
+          <div class="card">
+            <h4 class="card-title">User-Agent 与启动</h4>
+            <label class="field"><span>User-Agent</span><textarea id="f-user_agent" rows="3"></textarea></label>
+            <div class="grid2">
+              <label class="field"><span>ua_platform（UA-CH）</span>
+                <select id="f-ua_platform"><option>Windows</option><option>macOS</option><option>Linux</option></select>
+              </label>
+              <label class="field"><span>ua_platform_version</span><input id="f-ua_platform_version"></label>
+              <label class="field"><span>navigator.platform</span><input id="f-platform"></label>
+              <label class="field"><span>启动 URL</span><input id="f-start_url"></label>
+            </div>
+          </div>
+          <div class="card">
+            <h4 class="card-title">语言与时区</h4>
+            <div class="grid2">
+              <label class="field"><span>language</span><input id="f-language"></label>
+              <label class="field"><span>languages（逗号分隔）</span><input id="f-languages"></label>
+              <label class="field"><span>timezone</span><input id="f-timezone"></label>
+              <label class="field"><span>locale</span><input id="f-locale"></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="pane hidden" data-pane="hardware">
+          <div class="card">
+            <h4 class="card-title" data-i18n="hw.title">硬件画像模板</h4>
+            <div class="inline-row">
+              <label class="field grow"><span>选择模板（一键同步 OS / 分辨率 / 核数 / 内存 / WebGL GPU）</span>
+                <select id="hw-profile-picker"><option value="">（请选择硬件画像模板）</option></select>
+              </label>
+              <button type="button" id="btn-hw-apply" class="btn primary" data-i18n="btn.apply_hw">应用模板</button>
+            </div>
+          </div>
+          <div class="card">
+            <h4 class="card-title">屏幕与窗口</h4>
+            <div class="grid2">
+              <label class="field"><span>screen.width</span><input id="f-screen_width" type="number"></label>
+              <label class="field"><span>screen.height</span><input id="f-screen_height" type="number"></label>
+              <label class="field"><span>availHeight 差额</span><input id="f-avail_offset" type="number"></label>
+              <label class="field"><span>colorDepth</span><input id="f-color_depth" type="number"></label>
+              <label class="field"><span>window.width</span><input id="f-window_width" type="number"></label>
+              <label class="field"><span>window.height</span><input id="f-window_height" type="number"></label>
+              <label class="field"><span>devicePixelRatio</span><input id="f-dpr" type="number" step="0.05"></label>
+            </div>
+          </div>
+          <div class="card">
+            <h4 class="card-title">硬件参数与伪装开关</h4>
+            <div class="grid2">
+              <label class="field"><span>hardwareConcurrency</span><input id="f-hc" type="number"></label>
+              <label class="field"><span>deviceMemory</span><input id="f-dm" type="number" step="0.5"></label>
+              <label class="field check"><input id="f-spoof_screen" type="checkbox"><span>伪造 screen / window</span></label>
+              <label class="field check"><input id="f-spoof_hardware" type="checkbox"><span>伪造硬件参数</span></label>
+              <label class="field check"><input id="f-spoof_webdriver" type="checkbox"><span>隐藏 navigator.webdriver</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="pane hidden" data-pane="graphics">
+          <div class="card">
+            <h4 class="card-title">WebGL</h4>
+            <div class="grid2">
+              <label class="field"><span>WebGL vendor</span><input id="f-webgl_vendor"></label>
+              <label class="field"><span>WebGL renderer</span><input id="f-webgl_renderer"></label>
+              <label class="field"><span>webgl_seed</span><input id="f-webgl_seed" type="number"></label>
+            </div>
+          </div>
+          <div class="card">
+            <h4 class="card-title">Canvas 与 Audio</h4>
+            <div class="grid2">
+              <label class="field"><span>canvas_mode</span>
+                <select id="f-canvas_mode"><option>off</option><option>export</option><option>full</option></select>
+              </label>
+              <label class="field"><span>canvas_seed</span><input id="f-canvas_seed" type="number"></label>
+              <label class="field"><span>canvas_strength</span><input id="f-canvas_strength" type="number" min="1" max="5"></label>
+              <label class="field"><span>audio_mode</span>
+                <select id="f-audio_mode"><option>on</option><option>off</option></select>
+              </label>
+              <label class="field"><span>audio_seed</span><input id="f-audio_seed" type="number"></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="pane hidden" data-pane="network">
+          <div class="card">
+            <h4 class="card-title">代理设置</h4>
+            <div class="inline-row" style="margin-bottom:14px">
+              <label class="field grow"><span>从代理库选择</span>
+                <select id="proxy-picker"><option value="">（不使用代理库）</option></select>
+              </label>
+              <button type="button" id="btn-proxy-pick" class="btn">填入</button>
+              <button type="button" id="btn-proxy-clear" class="btn ghost">清空代理</button>
+            </div>
+            <div class="grid2">
+              <label class="field"><span>代理 server（http:// 或 socks5://）</span><input id="f-proxy_server"></label>
+              <label class="field"><span>代理用户名</span><input id="f-proxy_username"></label>
+              <label class="field"><span>代理密码</span><input id="f-proxy_password" type="password"></label>
+              <label class="field"><span>WebRTC 策略</span><input id="f-webrtc_policy"></label>
+            </div>
+          </div>
+          <div class="card">
+            <h4 class="card-title">额外启动参数</h4>
+            <label class="field"><span>extra_args（每行一个）</span><textarea id="f-extra_args" rows="4"></textarea></label>
+          </div>
+        </div>
+
+        <div class="pane hidden" data-pane="kernel">
+          <div class="card">
+            <h4 class="card-title">原生指纹内核参数</h4>
+            <div class="grid2">
+              <label class="field"><span>内核模式</span>
+                <select id="f-kernel">
+                  <option value="auto">auto（有指纹内核就用原生）</option>
+                  <option value="cdp">cdp（强制 JS 注入回退）</option>
+                </select>
+              </label>
+              <label class="field"><span>指纹种子（0 = 由 canvas_seed 派生）</span><input id="f-fingerprint_seed" type="number"></label>
+              <label class="field"><span>内核平台（空 = 由 ua_platform 推）</span>
+                <select id="f-fingerprint_platform">
+                  <option value=""></option><option>windows</option><option>macos</option><option>linux</option>
+                </select>
+              </label>
+              <label class="field"><span>内核平台版本</span><input id="f-fingerprint_platform_version" placeholder="10.0.0"></label>
+              <label class="field"><span>内核品牌</span>
+                <select id="f-fingerprint_brand">
+                  <option value=""></option><option>Chrome</option><option>Edge</option><option>Opera</option><option>Vivaldi</option>
+                </select>
+              </label>
+              <label class="field"><span>内核品牌版本（空 = 跟随内核）</span><input id="f-fingerprint_brand_version" placeholder="144.0.0.0"></label>
+              <label class="field"><span>关闭的伪装面（逗号分隔：font,audio,canvas,clientrects,gpu）</span><input id="f-disable_spoofing"></label>
+              <label class="field"><span>网络身份</span>
+                <select id="f-network_identity_mode">
+                  <option value="manual">manual（用下面手填的语言/时区）</option>
+                  <option value="proxy">proxy（按代理出口国家自动推导）</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="card">
+            <h4 class="card-title">地理定位指纹</h4>
+            <div class="grid2">
+              <label class="field check"><input id="f-location_enabled" type="checkbox"><span>开启地理定位指纹</span></label>
+              <label class="field check"><input id="f-font_audit_enabled" type="checkbox"><span>探测时附带字体一致性校验</span></label>
+              <label class="field"><span>定位精度 accuracy_meters</span><input id="f-location_accuracy_meters" type="number" step="1"></label>
+              <label class="field"><span>纬度 latitude</span><input id="f-location_latitude" type="number" step="0.000001"></label>
+              <label class="field"><span>经度 longitude</span><input id="f-location_longitude" type="number" step="0.000001"></label>
+            </div>
+          </div>
+          <div id="kernel-info" class="statusbar flat"></div>
+        </div>
+
+        <div class="pane hidden" data-pane="extras">
+          <div class="card">
+            <h4 class="sec">扩展（启动时以 --load-extension 加载）</h4>
+            <div id="ext-picker" class="checklist"></div>
+            <div class="row">
+              <button type="button" id="btn-ext-bind" class="btn">保存扩展绑定</button>
+              <span class="hint">在「扩展」视图导入扩展后在这里勾选；下次启动生效。</span>
+            </div>
+          </div>
+          <div class="card">
+            <h4 class="sec">Cookie（需要环境正在运行）</h4>
+            <div class="row">
+              <button type="button" id="btn-cookie-export" class="btn">导出 Cookie（下载 JSON）</button>
+              <button type="button" id="btn-cookie-import" class="btn">从 JSON 文件导入</button>
+              <input id="cookie-file" type="file" accept=".json,application/json" class="hidden">
+            </div>
+            <div id="cookie-status" class="statusbar flat"></div>
+          </div>
+        </div>
+
+        <div class="pane hidden" data-pane="raw">
+          <textarea id="raw-json" class="raw" spellcheck="false"></textarea>
+          <div class="row">
+            <button type="button" id="btn-apply-raw" class="btn">应用 JSON 到表单</button>
+            <button type="button" id="btn-random" class="btn ghost">随机生成一套指纹</button>
+          </div>
+        </div>
+
+        <div class="pane hidden" data-pane="probe">
+          <div class="row" style="margin-top:0;margin-bottom:10px">
+            <button type="button" id="btn-font-audit" class="btn" data-i18n="btn.font_audit">检测字体一致性</button>
+          </div>
+          <pre id="probe-out" class="probe">尚未探测。启动后点「检测指纹」。</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== 计划任务 ====================== -->
+<main id="view-scheduler" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>计划任务</h2>
+      <div class="actions">
+        <button type="button" id="btn-task-new" class="btn primary">＋ 新建任务</button>
+        <button type="button" id="btn-task-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div id="scheduler-status" class="statusbar"></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="计划任务列表">
+      <table class="tbl" id="task-table">
+        <thead><tr>
+          <th>名称</th><th>环境</th><th>动作</th><th>调度</th><th>下次执行</th><th>上次结果</th><th>启用</th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div id="task-modal" class="modal hidden">
+  <div class="modal-card">
+    <h3>新建计划任务</h3>
+    <div class="grid2">
+      <label class="field"><span>任务名称</span><input id="t-name" placeholder="每天 09:00 启动"></label>
+      <label class="field"><span>环境</span><select id="t-profile"></select></label>
+      <label class="field"><span>动作</span><select id="t-action"><option value="launch">启动</option><option value="close">关闭</option></select></label>
+      <label class="field"><span>调度类型</span><select id="t-kind"><option value="daily">每天</option><option value="weekly">每周</option><option value="once">一次性</option></select></label>
+      <label class="field"><span>时间 HH:MM（daily/weekly）</span><input id="t-time" value="09:00"></label>
+      <label class="field"><span>一次性时间 ISO（once）</span><input id="t-runat" placeholder="2026-12-20T09:00:00+08:00"></label>
+      <label class="field"><span>星期（weekly，0-6 逗号分隔，0=周日）</span><input id="t-weekdays" placeholder="1,3,5"></label>
+      <label class="field"><span>错过策略</span><select id="t-missed"><option value="skip">跳过</option><option value="run_once">补跑一次</option></select></label>
+      <label class="field"><span>最大重试（0-3）</span><input id="t-retries" type="number" value="0"></label>
+      <label class="field"><span>重试间隔（分钟 1-60）</span><input id="t-delay" type="number" value="5"></label>
+    </div>
+    <div class="row">
+      <button type="button" id="t-cancel" class="btn ghost">取消</button>
+      <button type="button" id="t-submit" class="btn primary">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- ====================== 自动化 API ====================== -->
+<main id="view-automation" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>本地自动化 API</h2>
+      <div class="actions">
+        <button type="button" id="btn-automation-start" class="btn primary">启动</button>
+        <button type="button" id="btn-automation-stop" class="btn danger ghost">停止</button>
+      </div>
+    </div>
+    <div id="automation-status" class="statusbar"></div>
+    <div class="card">
+      <h4 class="card-title">访问凭证（Bearer Token）</h4>
+      <div id="automation-token" class="statusbar flat" style="margin-top:0"></div>
+    </div>
+    <div class="card">
+      <h4 class="card-title">调用示例</h4>
+      <pre id="automation-howto" class="probe"></pre>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== MCP ====================== -->
+<main id="view-mcp" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>MCP（本地 AI 控制）</h2>
+      <div class="actions">
+        <button type="button" id="btn-mcp-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div class="card">
+      <h4 class="card-title">全局权限</h4>
+      <div class="grid2">
+        <label class="field check"><input id="mcp-enabled" type="checkbox"><span>启用 MCP 全局开关</span></label>
+        <label class="field check"><input id="mcp-create" type="checkbox"><span>允许 AI 创建环境</span></label>
+      </div>
+    </div>
+    <div class="card">
+      <h4 class="card-title">按环境授权</h4>
+      <div id="mcp-profiles" class="checklist"></div>
+    </div>
+    <div class="card">
+      <h4 class="card-title" data-i18n="mcp.sessions">MCP 会话管理</h4>
+      <div class="inline-row" style="margin-bottom:12px">
+        <label class="field grow"><span>会话名称</span>
+          <input id="mcp-session-name" placeholder="例如：批处理任务-01">
+        </label>
+        <button type="button" id="btn-mcp-session-start" class="btn primary" data-i18n="mcp.session_start">创建会话</button>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="MCP 会话列表">
+        <table class="tbl" id="mcp-sessions-table">
+          <thead><tr>
+            <th>名称</th><th>ID</th><th>状态</th><th>任务数</th><th>开始时间</th><th></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h4 class="card-title">客户端配置说明</h4>
+      <pre id="mcp-howto" class="probe">在 AI 客户端（Claude Desktop / Cursor 等）里配置 stdio MCP：
+命令：python -m ob mcp
+工作目录：D:\fandia\ownbrowser
+</pre>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== 代理库 ====================== -->
+<main id="view-proxies" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>代理库</h2>
+      <div class="actions">
+        <button type="button" id="btn-proxy-new" class="btn primary">＋ 新增代理</button>
+        <button type="button" id="btn-proxy-import" class="btn">批量导入</button>
+        <button type="button" id="btn-proxy-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div id="proxy-status" class="statusbar"></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="代理库列表">
+      <table class="tbl" id="proxy-table">
+        <thead><tr>
+          <th>名称</th><th>协议</th><th>地址</th><th>认证</th><th>标签</th><th>最近测试</th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div id="proxy-modal" class="modal hidden">
+  <div class="modal-card">
+    <h3 id="px-title">新增代理</h3>
+    <input id="px-id" type="hidden">
+    <div class="grid2">
+      <label class="field"><span>名称（空 = 自动）</span><input id="px-name"></label>
+      <label class="field"><span>协议</span>
+        <select id="px-protocol"><option>http</option><option>https</option><option>socks5</option><option>socks4</option></select>
+      </label>
+      <label class="field"><span>主机</span><input id="px-host" placeholder="1.2.3.4"></label>
+      <label class="field"><span>端口</span><input id="px-port" type="number" min="1" max="65535"></label>
+      <label class="field"><span>用户名</span><input id="px-username" autocomplete="off"></label>
+      <label class="field"><span>密码</span><input id="px-password" type="password" autocomplete="new-password"></label>
+      <label class="field"><span>标签（逗号分隔）</span><input id="px-tags"></label>
+    </div>
+    <div class="row">
+      <button type="button" id="px-cancel" class="btn ghost">取消</button>
+      <button type="button" id="px-submit" class="btn primary">保存</button>
+    </div>
+  </div>
+</div>
+
+<div id="proxy-import-modal" class="modal hidden">
+  <div class="modal-card">
+    <h3>批量导入代理</h3>
+    <label class="field"><span>每行一条：host:port / host:port:user:pass / user:pass@host:port / socks5://user:pass@host:port</span>
+      <textarea id="pxi-text" rows="10" spellcheck="false"></textarea>
+    </label>
+    <div class="row">
+      <button type="button" id="pxi-cancel" class="btn ghost">取消</button>
+      <button type="button" id="pxi-submit" class="btn primary">导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- ====================== 扩展 ====================== -->
+<main id="view-extensions" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>扩展</h2>
+      <div class="actions">
+        <button type="button" id="btn-ext-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="inline-row">
+        <label class="field grow"><span>导入已解压的扩展目录（绝对路径，目录内需含 manifest.json）</span>
+          <input id="ext-path" placeholder="D:\extensions\my-ext"></label>
+        <button type="button" id="btn-ext-browse" class="btn desktop-only hidden">浏览目录…</button>
+        <button type="button" id="btn-ext-import" class="btn primary">导入</button>
+      </div>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="扩展列表">
+      <table class="tbl" id="ext-table">
+        <thead><tr><th>名称</th><th>版本</th><th>ID</th><th>已绑定环境</th><th>路径</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== 备份 ====================== -->
+<main id="view-backups" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>备份</h2>
+      <div class="actions">
+        <button type="button" id="btn-backup-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div class="card">
+      <h4 class="sec">导出（只包含配置与指纹，不含浏览器数据）</h4>
+      <label class="field check"><input id="backup-all" type="checkbox" checked><span>全部环境</span></label>
+      <div id="backup-profiles" class="checklist"></div>
+      <div class="row">
+        <button type="button" id="btn-backup-export" class="btn primary">导出备份</button>
+      </div>
+      <div id="backup-status" class="statusbar flat"></div>
+    </div>
+    <div class="card">
+      <h4 class="sec">从文件导入（每个环境生成新 id，不覆盖现有）</h4>
+      <div class="inline-row">
+        <label class="field grow"><span>备份 zip 的绝对路径</span><input id="backup-path" placeholder="D:\backup-20261221-090000.zip"></label>
+        <button type="button" id="btn-backup-browse" class="btn desktop-only hidden">选 zip…</button>
+        <button type="button" id="btn-backup-import" class="btn">导入</button>
+      </div>
+    </div>
+    <h4 class="sec">已有备份 <span id="backup-dir" class="hint"></span></h4>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="已有备份列表">
+      <table class="tbl" id="backup-table">
+        <thead><tr><th>文件</th><th>时间</th><th>大小</th><th>环境</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== 存储 ====================== -->
+<main id="view-storage" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>存储</h2>
+      <div class="actions">
+        <button type="button" id="btn-storage-open-dir" class="btn ghost desktop-only hidden" data-i18n="btn.open_data">打开数据目录</button>
+        <button type="button" id="btn-storage-clear-all" class="btn">清理全部缓存</button>
+        <button type="button" id="btn-storage-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div id="storage-summary" class="statusbar"></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="存储占用明细">
+      <table class="tbl" id="storage-table">
+        <thead><tr><th>环境</th><th>ID</th><th>总大小</th><th>浏览器数据</th><th>状态</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== 回收站 ====================== -->
+<main id="view-trash" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>回收站</h2>
+      <div class="actions">
+        <input id="trash-days" class="mini-input" type="number" min="1" value="30" title="保留天数" aria-label="保留天数">
+        <button type="button" id="btn-trash-purge" class="btn">清理超过 N 天的</button>
+        <button type="button" id="btn-trash-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div id="trash-status" class="statusbar"></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="回收站列表">
+      <table class="tbl" id="trash-table">
+        <thead><tr><th>名称</th><th>ID</th><th>移入时间</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== 窗口同步 ====================== -->
+<main id="view-window-sync" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>窗口同步</h2>
+      <div class="actions">
+        <button type="button" id="btn-ws-refresh" class="btn ghost">刷新</button>
+      </div>
+    </div>
+    <div id="ws-status" class="statusbar"></div>
+
+    <div class="card">
+      <h4 class="card-title">主从实时同步与标签页</h4>
+      <div class="inline-row">
+        <label class="field grow"><span>主控环境（运行中）</span>
+          <select id="ws-master"><option value="">（暂无运行中的环境）</option></select>
+        </label>
+        <label class="field check" style="padding-bottom:8px"><input id="ws-sync-url" type="checkbox" checked><span data-i18n="ws.sync_url">同步 URL</span></label>
+        <label class="field check" style="padding-bottom:8px"><input id="ws-sync-input" type="checkbox" checked><span data-i18n="ws.sync_input">同步键鼠群控</span></label>
+        <button type="button" id="btn-ws-start" class="btn primary" data-i18n="ws.start">开始同步</button>
+        <button type="button" id="btn-ws-stop" class="btn danger ghost" data-i18n="ws.stop">停止同步</button>
+        <button type="button" id="btn-ws-same-tabs" class="btn" data-i18n="ws.same_tabs">同步标签页</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h4 class="card-title">批量窗口布局与操作 <span class="hint">（未勾选时默认作用于全部运行中环境）</span></h4>
+      <div class="inline-row" style="margin-bottom:12px">
+        <label class="field"><span>平铺列数（0 = 自动）</span>
+          <input id="ws-cols" class="mini-input" type="number" min="0" value="0" style="width:90px">
+        </label>
+        <button type="button" id="btn-ws-tile" class="btn">自动平铺</button>
+        <label class="field"><span>宽</span>
+          <input id="ws-width" class="mini-input" type="number" min="320" value="1280" style="width:90px">
+        </label>
+        <label class="field"><span>高</span>
+          <input id="ws-height" class="mini-input" type="number" min="240" value="800" style="width:90px">
+        </label>
+        <label class="field check" style="padding-bottom:8px"><input id="ws-cascade" type="checkbox" checked><span>错位级联</span></label>
+        <button type="button" id="btn-ws-uniform" class="btn">统一尺寸</button>
+        <button type="button" id="btn-ws-front" class="btn ghost">全部置前</button>
+        <button type="button" id="btn-ws-close-tabs" class="btn ghost">关多余标签</button>
+      </div>
+      <div class="inline-row">
+        <label class="field grow"><span>批量打开 URL</span>
+          <input id="ws-url" placeholder="https://example.com">
+        </label>
+        <button type="button" id="btn-ws-visit" class="btn primary">全部导航</button>
+      </div>
+    </div>
+
+    <div class="table-wrap" tabindex="0" role="region" aria-label="运行中环境窗口列表">
+      <table class="tbl" id="ws-table">
+        <thead><tr>
+          <th><input type="checkbox" id="ws-check-all" aria-label="全选"></th>
+          <th>环境</th><th>PID</th><th>CDP 端口</th><th>窗口位置与尺寸</th><th>当前 URL</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- ====================== 内核管理 ====================== -->
+<main id="view-kernels" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>内核管理</h2>
+      <div class="actions">
+        <button type="button" id="btn-kernel-rollback" class="btn">回滚上一内核</button>
+        <button type="button" id="btn-kernel-refresh" class="btn ghost">重新扫描</button>
+      </div>
+    </div>
+    <div id="kernel-status" class="statusbar"></div>
+
+    <div class="card">
+      <h4 class="card-title">安装新内核 <span class="hint">（支持 .zip 压缩包或已解压目录，内含 chrome.exe）</span></h4>
+      <div class="inline-row" style="margin-bottom:10px">
+        <label class="field grow"><span>源路径（zip 或目录）</span>
+          <input id="kernel-install-path" placeholder="D:\downloads\ungoogled-chromium.zip">
+        </label>
+        <button type="button" id="btn-kernel-browse-zip" class="btn desktop-only hidden">选 zip…</button>
+        <button type="button" id="btn-kernel-browse-dir" class="btn desktop-only hidden">选目录…</button>
+      </div>
+      <div class="inline-row">
+        <label class="field"><span>目录名（可选）</span>
+          <input id="kernel-install-name" placeholder="fc152" style="width:160px">
+        </label>
+        <label class="field grow"><span>期望 SHA-256（可选，安装 zip 时校验）</span>
+          <input id="kernel-install-sha" placeholder="留空跳过校验">
+        </label>
+        <button type="button" id="btn-kernel-install" class="btn primary">安装</button>
+      </div>
+    </div>
+
+    <div class="table-wrap" tabindex="0" role="region" aria-label="可用浏览器内核列表">
+      <table class="tbl" id="kernel-table">
+        <thead><tr>
+          <th>名称</th><th>版本</th><th>类型</th><th>原生开关</th><th>大小</th><th>路径</th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <pre id="kernel-verify-out" class="probe hidden" style="margin-top:14px"></pre>
+  </section>
+</main>
+
+<!-- ====================== 诊断 ====================== -->
+<main id="view-diagnostics" class="view hidden">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>诊断</h2>
+      <div class="actions">
+        <button type="button" id="btn-diag-cleanup" class="btn">清理失效会话</button>
+        <button type="button" id="btn-diag-refresh" class="btn primary">重新诊断</button>
+      </div>
+    </div>
+    <div id="diag-status" class="statusbar"></div>
+
+    <div class="card">
+      <h4 class="card-title">存储与环境健康检查</h4>
+      <div id="diag-checks" class="diag-grid"></div>
+    </div>
+
+    <h4 class="sec">运行会话健康</h4>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="运行会话健康表">
+      <table class="tbl" id="diag-sessions-table">
+        <thead><tr>
+          <th>环境</th><th>PID</th><th>CDP 端口</th><th>进程</th><th>DevTools</th><th>状态</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <h4 class="sec">崩溃转储与近期错误</h4>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="崩溃与错误列表">
+      <table class="tbl" id="diag-crashes-table">
+        <thead><tr>
+          <th>类型</th><th>来源 / 环境</th><th>时间</th><th>详情</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>
