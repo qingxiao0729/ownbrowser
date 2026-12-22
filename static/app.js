@@ -20,6 +20,9 @@ async function api(path, opts = {}) {
   let data = null;
   try { data = await res.json(); } catch (e) { /* ignore */ }
   if (!res.ok) {
+    if (res.status === 401 && data && data.authRequired && !path.startsWith('/auth/')) {
+      showAuthModal();
+    }
     const msg = (data && (data.error || data.detail)) || ('HTTP ' + res.status);
     throw new Error(msg);
   }
@@ -82,6 +85,7 @@ const FIELDS = [
   ['f-location_longitude', ['location', 'longitude'], 'float'],
   ['f-location_accuracy_meters', ['location', 'accuracy_meters'], 'float'],
   ['f-font_audit_enabled', ['font_audit_enabled'], 'bool'],
+  ['f-headless', ['headless'], 'str'],
 ];
 
 function getPath(obj, path) {
@@ -361,7 +365,9 @@ function bind() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      $$('.modal:not(.hidden)').forEach(m => m.classList.add('hidden'));
+      $$('.modal:not(.hidden)').forEach(m => {
+        if (m.id !== 'auth-modal') m.classList.add('hidden');
+      });
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -385,8 +391,23 @@ async function health() {
   try {
     const h = await api('/health');
     const el = document.getElementById('health');
-    el.textContent = `v${h.version} · 运行中: ${h.running.length}`;
+    if (h.authEnabled && !h.authenticated) {
+      el.textContent = `v${h.version} · 待验证`;
+      el.classList.remove('ok');
+      return;
+    }
+    el.textContent = `v${h.version} · 运行中: ${(h.running || []).length}`;
     el.classList.add('ok');
+    const novnc = document.getElementById('btn-top-novnc');
+    if (novnc) {
+      const url = h.cloud && h.cloud.novncUrl;
+      if (url) {
+        novnc.href = url;
+        novnc.classList.remove('hidden');
+      } else {
+        novnc.classList.add('hidden');
+      }
+    }
     // 内核信息
     const info = document.getElementById('kernel-info');
     if (info) {
@@ -1639,12 +1660,79 @@ function bindParityFeatures() {
   on('btn-storage-open-dir', openData);
 }
 
-(async function init() {
-  bind();
-  bindPaidFeatures();
-  bindProductFeatures();
-  bindP1Features();
-  bindParityFeatures();
+let _appBooted = false;
+let _authInfo = null;
+
+function showAuthModal(info) {
+  if (info) _authInfo = info;
+  const modal = document.getElementById('auth-modal');
+  if (!modal) return;
+  const tokWrap = document.getElementById('auth-token-wrap');
+  const passWrap = document.getElementById('auth-pass-wrap');
+  const errEl = document.getElementById('auth-error');
+  if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+  if (_authInfo) {
+    if (tokWrap) tokWrap.classList.toggle('hidden', !_authInfo.hasToken);
+    if (passWrap) passWrap.classList.toggle('hidden', !_authInfo.hasPassword);
+    const userIn = document.getElementById('auth-user-input');
+    if (userIn && _authInfo.usernameHint) userIn.value = _authInfo.usernameHint;
+  } else {
+    if (tokWrap) tokWrap.classList.remove('hidden');
+    if (passWrap) passWrap.classList.remove('hidden');
+  }
+  modal.classList.remove('hidden');
+}
+
+function hideAuthModal() {
+  const modal = document.getElementById('auth-modal');
+  if (modal) modal.classList.add('hidden');
+  const errEl = document.getElementById('auth-error');
+  if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+}
+
+function bindAuth() {
+  const form = document.getElementById('auth-form');
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('auth-error');
+      const token = (document.getElementById('auth-token-input')?.value || '').trim();
+      const username = (document.getElementById('auth-user-input')?.value || '').trim();
+      const password = document.getElementById('auth-pass-input')?.value || '';
+      try {
+        const res = await api('/auth/login', { method: 'POST', body: { token, username, password } });
+        _authInfo = res;
+        hideAuthModal();
+        const logoutBtn = document.getElementById('btn-top-logout');
+        if (logoutBtn) logoutBtn.classList.toggle('hidden', !res.enabled);
+        const tokIn = document.getElementById('auth-token-input');
+        const passIn = document.getElementById('auth-pass-input');
+        if (tokIn) tokIn.value = '';
+        if (passIn) passIn.value = '';
+        if (!_appBooted) await bootAppData();
+        else await health();
+        toast('验证成功');
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || '验证失败';
+          errEl.classList.remove('hidden');
+        }
+      }
+    });
+  }
+  const logoutBtn = document.getElementById('btn-top-logout');
+  if (logoutBtn) {
+    logoutBtn.addEventListener('click', async () => {
+      try { await api('/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* ignore */ }
+      logoutBtn.classList.add('hidden');
+      showAuthModal();
+      await health();
+    });
+  }
+}
+
+async function bootAppData() {
+  _appBooted = true;
   await health();
   try {
     const ls = await api('/ui-language');
@@ -1657,5 +1745,27 @@ function bindParityFeatures() {
     await refreshList();
     if (state.profiles.length) await selectProfile(state.profiles[0].id);
   } catch (e) { toast(e.message, true); }
+}
+
+(async function init() {
+  bind();
+  bindPaidFeatures();
+  bindProductFeatures();
+  bindP1Features();
+  bindParityFeatures();
+  bindAuth();
+  try {
+    const authSt = await api('/auth/status');
+    _authInfo = authSt;
+    const logoutBtn = document.getElementById('btn-top-logout');
+    if (logoutBtn) logoutBtn.classList.toggle('hidden', !(authSt.enabled && authSt.authenticated));
+    if (authSt.enabled && !authSt.authenticated) {
+      await health();
+      showAuthModal(authSt);
+      setInterval(health, 15000);
+      return;
+    }
+  } catch (e) { /* 旧服务无此接口时忽略 */ }
+  await bootAppData();
   setInterval(health, 15000);
 })();

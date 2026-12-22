@@ -1,0 +1,7 @@
+{$OB_DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy ownbrowser:8765 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+}

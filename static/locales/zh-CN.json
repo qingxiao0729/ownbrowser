@@ -24,6 +24,8 @@
   "btn.trash": "移入回收站",
   "btn.delete": "彻底删除",
   "btn.open_data": "打开数据目录",
+  "btn.novnc": "远程桌面",
+  "btn.logout": "退出登录",
   "btn.font_audit": "检测字体一致性",
   "btn.apply_hw": "应用模板",
   "tab.basic": "身份与语言",
@@ -57,5 +59,7 @@
   "ws.visit": "全部导航",
   "mcp.sessions": "MCP 会话管理",
   "mcp.session_start": "创建会话",
-  "hw.title": "硬件画像模板"
+  "hw.title": "硬件画像模板",
+  "auth.title": "控制台访问验证",
+  "auth.submit": "登录"
 }

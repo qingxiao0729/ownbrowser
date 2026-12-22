@@ -31,7 +31,7 @@ def _normalize_url(url: str) -> str:
 
 
 def work_area() -> dict[str, int]:
-    """获取屏幕可用工作区（扣除任务栏），失败时回退 1920x1040。"""
+    """获取屏幕可用工作区（扣除任务栏），Linux 下支持 OB_SCREEN_SIZE 或 xdpyinfo，失败回退 1920x1040。"""
     if os.name == "nt":
         try:
             class _RECT(ctypes.Structure):
@@ -51,6 +51,23 @@ def work_area() -> dict[str, int]:
                     "width": int(rect.right - rect.left),
                     "height": int(rect.bottom - rect.top),
                 }
+        except Exception:
+            pass
+    else:
+        env_size = str(os.environ.get("OB_SCREEN_SIZE") or "").strip().lower()
+        m = re.match(r"^(\d+)x(\d+)$", env_size)
+        if m:
+            w, h = int(m.group(1)), int(m.group(2))
+            if w > 0 and h > 0:
+                return {"left": 0, "top": 0, "width": w, "height": h}
+        try:
+            import subprocess
+            out = subprocess.run(
+                ["xdpyinfo"], capture_output=True, text=True, timeout=2
+            ).stdout
+            m = re.search(r"dimensions:\s+(\d+)x(\d+)\s+pixels", out)
+            if m:
+                return {"left": 0, "top": 0, "width": int(m.group(1)), "height": int(m.group(2))}
         except Exception:
             pass
     return {"left": 0, "top": 0, "width": 1920, "height": 1040}

@@ -152,6 +152,24 @@ def storage_health(store: ProfileStore) -> dict[str, Any]:
         "detail": "读写正常" if writable else "无法写入数据目录",
     })
 
+    # 3b) POSIX 容器 /dev/shm 共享内存检查
+    if os.name == "posix" and Path("/dev/shm").is_dir():
+        try:
+            shm = shutil.disk_usage("/dev/shm")
+            total_mb = shm.total / (1024 ** 2)
+            free_mb = shm.free / (1024 ** 2)
+            shm_disabled = str(os.environ.get("OB_DISABLE_DEV_SHM_USAGE", "1")).strip().lower() not in ("0", "false", "no")
+            shm_status = "warn" if (total_mb < 256 and not shm_disabled) else "ok"
+            checks.append({
+                "key": "dev_shm",
+                "label": "/dev/shm 共享内存",
+                "status": shm_status,
+                "detail": f"总计 {total_mb:.0f} MB，可用 {free_mb:.0f} MB"
+                          + ("（建议容器设置 shm_size: 1gb 或启用 OB_DISABLE_DEV_SHM_USAGE=1）" if shm_status == "warn" else ""),
+            })
+        except Exception:
+            pass
+
     # 4) 缓存、孤立目录、损坏 profile.json
     reclaimable = 0
     orphan_profiles: list[str] = []

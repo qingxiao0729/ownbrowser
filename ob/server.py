@@ -31,6 +31,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import __version__
+from . import cloud
+from .auth import AuthManager
 from .automation import AutomationApi, AutomationError, McpPermissions
 from .models import Fingerprint, Profile, ScreenSpec, WindowSpec, WebGLSpec, ProxySpec
 from .proxylib import ProxyLibrary
@@ -61,9 +63,10 @@ SEED_PROFILES = [
 
 
 class AppState:
-    def __init__(self, store: ProfileStore, sessions: SessionManager):
+    def __init__(self, store: ProfileStore, sessions: SessionManager, auth: AuthManager | None = None):
         self.store = store
         self.sessions = sessions
+        self.auth = auth or AuthManager()
         self.lock = threading.RLock()
         self.started_at = time.time()
         vault = store.vault
@@ -174,19 +177,57 @@ class Handler(BaseHTTPRequestHandler):
         if "/api/" in (args[0] if args else ""):
             pass
 
-    def _send(self, status: int, body: bytes, ctype: str = "application/json; charset=utf-8") -> None:
+    def _send(
+        self,
+        status: int,
+        body: bytes,
+        ctype: str = "application/json; charset=utf-8",
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra_headers or []):
+            self.send_header(k, v)
         self.end_headers()
         try:
             self.wfile.write(body)
         except Exception:
             pass
 
-    def _json(self, status: int, data: Any) -> None:
-        self._send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"))
+    def _json(
+        self,
+        status: int,
+        data: Any,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
+        self._send(
+            status,
+            json.dumps(data, ensure_ascii=False).encode("utf-8"),
+            extra_headers=extra_headers,
+        )
+
+    def _is_authenticated(self) -> bool:
+        ok, _ = self.state.auth.authenticate_headers(self.headers)
+        return ok
+
+    def _is_secure_request(self) -> bool:
+        proto = str(self.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        return proto == "https"
+
+    def _require_auth(self) -> bool:
+        if self._is_authenticated():
+            return True
+        self._json(
+            401,
+            {"ok": False, "error": "unauthorized", "authRequired": True},
+            extra_headers=[("WWW-Authenticate", 'Bearer realm="OwnBrowser"')],
+        )
+        return False
 
     def _error(self, status: int, msg: str, detail: str | None = None) -> None:
         self._json(status, {"ok": False, "error": msg, **({"detail": detail} if detail else {})})
@@ -207,6 +248,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path = urlparse(self.path).path
             if path.startswith("/api/"):
+                if path == "/api/auth/status":
+                    return self._json(200, {"ok": True, **self.state.auth.public_status(self._is_authenticated())})
+                if path != "/api/health" and not self._require_auth():
+                    return
                 return self._api_get(path)
             return self._static(path)
         except Exception:
@@ -216,6 +261,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         try:
             path = urlparse(self.path).path
+            if path == "/api/auth/login":
+                return self._auth_login()
+            if path == "/api/auth/logout":
+                cookie = self.state.auth.clear_session_cookie(secure=self._is_secure_request())
+                return self._json(200, {"ok": True}, extra_headers=[("Set-Cookie", cookie)])
+            if not self._require_auth():
+                return
             return self._api_post(path)
         except LaunchError as exc:
             self._error(400, str(exc))
@@ -223,8 +275,32 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._error(500, "internal error")
 
+    def _auth_login(self) -> None:
+        auth = self.state.auth
+        ip = auth.client_ip(self.client_address[0] if self.client_address else None, self.headers)
+        if auth.is_rate_limited(ip):
+            return self._error(429, "登录失败次数过多，请稍后再试")
+        body = self._read_json()
+        ok = auth.verify_credentials(
+            token=str(body.get("token") or ""),
+            username=str(body.get("username") or ""),
+            password=str(body.get("password") or ""),
+        )
+        if not ok:
+            auth.record_failure(ip)
+            return self._error(401, "访问令牌或账号密码错误")
+        auth.clear_failures(ip)
+        cookie = auth.make_session_cookie(secure=self._is_secure_request())
+        return self._json(
+            200,
+            {"ok": True, **auth.public_status(True)},
+            extra_headers=[("Set-Cookie", cookie)],
+        )
+
     def do_PUT(self) -> None:
         try:
+            if not self._require_auth():
+                return
             path = urlparse(self.path).path
             m = re.match(r"^/api/profiles/([^/]+)$", path)
             if m:
@@ -254,6 +330,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         try:
+            if not self._require_auth():
+                return
             path = urlparse(self.path).path
             m = re.match(r"^/api/profiles/([^/]+)$", path)
             if m:
@@ -316,6 +394,14 @@ class Handler(BaseHTTPRequestHandler):
     def _api_get(self, path: str) -> None:
         st = self.state
         if path == "/api/health":
+            authed = self._is_authenticated()
+            if st.auth.enabled and not authed:
+                return self._json(200, {
+                    "ok": True,
+                    "version": __version__,
+                    "authEnabled": True,
+                    "authenticated": False,
+                })
             k = st.sessions.kernel
             return self._json(200, {
                 "ok": True, "version": __version__, "uptime": int(time.time() - st.started_at),
@@ -325,6 +411,9 @@ class Handler(BaseHTTPRequestHandler):
                     "path": k.path, "engine": k.engine, "version": k.version, "native": k.native,
                 },
                 "kernels_path": str(Path(k.path).parent.parent),
+                "authEnabled": st.auth.enabled,
+                "authenticated": authed,
+                "cloud": cloud.display_status(),
             })
         if path == "/api/running":
             return self._json(200, {"ok": True, "running": [dict(st.sessions.status(pid), id=pid) for pid in st.sessions.running_ids()]})
@@ -731,8 +820,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if action == "launch":
             url = body.get("url") or None
+            headless = body.get("headless")
             try:
-                status = st.sessions.launch(pid, url=url)
+                status = st.sessions.launch(pid, url=url, headless=headless)
             except KeyError:
                 return self._error(404, "profile not found")
             except (LaunchError, FileNotFoundError) as exc:
@@ -791,7 +881,8 @@ class Handler(BaseHTTPRequestHandler):
         if ".." in rel or rel.startswith("."):
             return self._error(403, "forbidden")
         target = (STATIC_DIR / rel).resolve()
-        if not str(target).startswith(str(STATIC_DIR)):
+        static_root = STATIC_DIR.resolve()
+        if not target.is_relative_to(static_root):
             return self._error(403, "forbidden")
         if not target.is_file():
             return self._error(404, "not found")
@@ -806,11 +897,18 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, target.read_bytes(), ctype)
 
 
-def create_server(store: ProfileStore, sessions: SessionManager, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
-    state = AppState(store, sessions)
+def create_server(
+    store: ProfileStore,
+    sessions: SessionManager,
+    host: str = "127.0.0.1",
+    port: int = 0,
+    auth: AuthManager | None = None,
+) -> ThreadingHTTPServer:
+    eff_auth = auth if auth is not None else AuthManager.from_env_and_args(host=host)
+    state = AppState(store, sessions, auth=eff_auth)
     state.ensure_seed_profiles()
     handler = type("BoundHandler", (Handler,), {"state": state})
     srv = ThreadingHTTPServer((host, port), handler)
     srv.daemon_threads = True
-    srv.app_state = state  # 供外部（测试 / CLI）拿到 scheduler、automation 等
+    srv.app_state = state  # 供外部（测试 / CLI）拿到 scheduler、automation、auth 等
     return srv

@@ -279,6 +279,21 @@ POST   /api/diagnostics/cleanup-sessions
 > 实测 fingerprint-chromium 内核在 C 盘用户目录下创建 ProcessSingleton 锁文件会
 > `ERROR_ACCESS_DENIED` 并直接退出（exit 21 / 0x15），放到 D 盘即正常。
 
+## 云端 Linux VM / Docker 部署
+
+无需重写为 Rust/Go，可直接以纯服务端模式部署到 Linux 云主机或 Docker：
+
+```bash
+cp deploy/.env.example .env   # 设置 OB_AUTH_TOKEN 或 OB_AUTH_PASSWORD
+docker compose up -d --build
+```
+
+- **Linux 内核兼容**：自动扫描 `kernels/` 下的 `chrome` / `chromium`，支持 `.tar.gz` / `.tar.xz` / `.zip` 内核包安全安装，以及单二进制 ELF 原生开关 `mmap` 检测。
+- **双显示模式**：`OB_DISPLAY_MODE=headless`（最低内存，适合 API/MCP）或 `OB_DISPLAY_MODE=xvfb`（内置 `Xvfb + fluxbox + x11vnc + noVNC` 远程桌面）；Profile 内也支持单独设置 `headless: auto | off | new`。
+- **访问鉴权**：支持 Bearer / `X-OB-Token` / Basic Auth / HttpOnly HMAC Cookie 登录模态框与失败限流；绑定 `0.0.0.0` 未配口令时自动生成一次性随机令牌。
+
+详见 [docs/CLOUD_DEPLOY.md](docs/CLOUD_DEPLOY.md)。
+
 ## 自检
 
 ```powershell

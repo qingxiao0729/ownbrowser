@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from . import __version__
+from . import cloud
+from .auth import AuthManager
 from .launcher import find_chrome
 from .models import Profile
 from .randomize import random_fingerprint
@@ -72,7 +75,7 @@ def cmd_launch(args) -> int:
     store = ProfileStore()
     sm = SessionManager(store, chrome_exe=args.chrome)
     try:
-        status = sm.launch(args.id, url=args.url, connect=not args.no_cdp)
+        status = sm.launch(args.id, url=args.url, connect=not args.no_cdp, headless=args.headless)
     except Exception as exc:
         print(f"启动失败: {exc}", file=sys.stderr)
         return 1
@@ -99,7 +102,7 @@ def cmd_probe(args) -> int:
     store = ProfileStore()
     sm = SessionManager(store, chrome_exe=args.chrome)
     try:
-        sm.launch(args.id, url=args.url, connect=True)
+        sm.launch(args.id, url=args.url, connect=True, headless=args.headless)
         probe = sm.probe(args.id)
     except Exception as exc:
         print(f"探测失败: {exc}", file=sys.stderr)
@@ -125,11 +128,32 @@ def cmd_probe(args) -> int:
 
 
 def cmd_serve(args) -> int:
+    if args.headless:
+        os.environ["OB_HEADLESS"] = args.headless
     store = ProfileStore()
     sm = SessionManager(store, chrome_exe=args.chrome)
-    srv = create_server(store, sm, host=args.host, port=args.port)
+    auth = AuthManager.from_env_and_args(
+        host=args.host,
+        token=args.auth_token,
+        username=args.auth_user,
+        password=args.auth_password,
+        allow_insecure_no_auth=args.allow_insecure_no_auth,
+    )
+    srv = create_server(store, sm, host=args.host, port=args.port, auth=auth)
     host, port = srv.server_address[:2]
+    ds = cloud.display_status()
     print(f"OwnBrowser 控制台: http://{host}:{port}", flush=True)
+    print(f"显示模式: {ds['effectiveDefaultMode']} ({ds['reason']})", flush=True)
+    if auth.enabled:
+        modes = []
+        if auth.config.token:
+            modes.append("Token")
+        if auth.config.password:
+            modes.append(f"Password({auth.config.username})")
+        print(f"访问鉴权: 已启用 ({' / '.join(modes)})", flush=True)
+        if auth.config.auto_generated:
+            print(f"[安全提示] 检测到非回环监听，已自动生成一次性访问令牌: {auth.config.token}", flush=True)
+            print("           生产环境请显式设置 OB_AUTH_TOKEN 或 OB_AUTH_PASSWORD。", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -226,6 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id")
     s.add_argument("--url", default=None)
     s.add_argument("--chrome", default=None)
+    s.add_argument("--headless", choices=["auto", "new", "off"], default=None, help="显示模式")
     s.add_argument("--no-cdp", action="store_true")
     s.add_argument("--probe", action="store_true")
     s.add_argument("--keep", action="store_true")
@@ -235,12 +260,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id")
     s.add_argument("--url", default=None)
     s.add_argument("--chrome", default=None)
+    s.add_argument("--headless", choices=["auto", "new", "off"], default=None, help="显示模式")
     s.set_defaults(func=cmd_probe)
 
     s = sub.add_parser("serve", help="启动 Web 控制台")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--chrome", default=None)
+    s.add_argument("--auth-token", default=None, help="API / 控制台访问令牌（也可设 OB_AUTH_TOKEN）")
+    s.add_argument("--auth-user", default=None, help="登录用户名（默认 admin，也可设 OB_AUTH_USER）")
+    s.add_argument("--auth-password", default=None, help="登录密码（也可设 OB_AUTH_PASSWORD）")
+    s.add_argument("--allow-insecure-no-auth", action="store_true", help="允许非回环地址无鉴权监听（不推荐）")
+    s.add_argument("--headless", choices=["auto", "new", "off"], default=None, help="默认显示模式")
     s.set_defaults(func=cmd_serve)
 
     s = sub.add_parser("desktop", help="启动 WebView2 桌面版控制台")

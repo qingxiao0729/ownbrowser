@@ -7,6 +7,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import tarfile
 import threading
 import time
 import zipfile
@@ -48,7 +50,7 @@ def _safe_name(name: str) -> str:
 
 
 def _safe_extract_zip(zip_path: Path, dest: Path) -> None:
-    """安全解压 zip 到 dest，防止路径穿越（Zip Slip）。"""
+    """安全解压 zip 到 dest，防止路径穿越（Zip Slip），并在 POSIX 上保留执行权限。"""
     dest_resolved = dest.resolve()
     with zipfile.ZipFile(zip_path) as zf:
         for member in zf.infolist():
@@ -56,6 +58,69 @@ def _safe_extract_zip(zip_path: Path, dest: Path) -> None:
             if not str(member_path).startswith(str(dest_resolved) + os.sep) and member_path != dest_resolved:
                 raise ValueError(f"压缩包包含非法路径: {member.filename!r}")
         zf.extractall(dest_resolved)
+        if os.name != "nt":
+            for member in zf.infolist():
+                mode = (member.external_attr >> 16) & 0o777
+                if mode:
+                    target = (dest_resolved / member.filename).resolve()
+                    if target.exists():
+                        try:
+                            os.chmod(target, mode)
+                        except OSError:
+                            pass
+
+
+def _safe_extract_tar(tar_path: Path, dest: Path) -> None:
+    """安全解压 tar / tar.gz / tar.xz / tar.bz2 到 dest，防止路径穿越与越界链接。"""
+    dest_resolved = dest.resolve()
+    dest_prefix = str(dest_resolved) + os.sep
+    with tarfile.open(tar_path, "r:*") as tf:
+        members = tf.getmembers()
+        for member in members:
+            name = member.name or ""
+            if name.startswith("/") or name.startswith("\\"):
+                raise ValueError(f"压缩包包含非法绝对路径: {name!r}")
+            target = (dest_resolved / name).resolve()
+            if not str(target).startswith(dest_prefix) and target != dest_resolved:
+                raise ValueError(f"压缩包包含非法路径: {name!r}")
+            if member.issym() or member.islnk():
+                link = member.linkname or ""
+                if link.startswith("/") or link.startswith("\\"):
+                    raise ValueError(f"压缩包包含非法绝对链接: {name!r} -> {link!r}")
+                link_base = dest_resolved if member.islnk() else target.parent
+                link_target = (link_base / link).resolve()
+                if not str(link_target).startswith(dest_prefix) and link_target != dest_resolved:
+                    raise ValueError(f"压缩包包含越界链接: {name!r} -> {link!r}")
+        tf.extractall(dest_resolved, members=members)
+
+
+def _is_tar_archive(path: Path) -> bool:
+    name = path.name.lower()
+    return name.endswith((".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2"))
+
+
+def _find_installed_exes(dest: Path) -> list[Path]:
+    """查找已安装内核目录中的可执行文件；兼容跨平台归档校验。"""
+    exes = kernel_mod.iter_kernel_executables(dest)
+    if exes:
+        return exes
+    for alt in ("nt", "posix"):
+        exes = kernel_mod.iter_kernel_executables(dest, platform_name=alt)
+        if exes:
+            return exes
+    return []
+
+
+def _chmod_exec(exe: Path) -> None:
+    if os.name == "nt":
+        return
+    for target in (exe, exe.with_name("chrome_crashpad_handler")):
+        if target.is_file():
+            try:
+                cur = target.stat().st_mode
+                os.chmod(target, cur | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH | 0o755)
+            except OSError:
+                pass
 
 
 class KernelManager:
@@ -120,7 +185,7 @@ class KernelManager:
         seen: set[str] = set()
         # 1) 本地 kernels 目录
         if self.kernels_dir.is_dir():
-            exes = sorted(self.kernels_dir.rglob("chrome.exe"), key=lambda p: str(p).lower())
+            exes = kernel_mod.iter_kernel_executables(self.kernels_dir)
             for exe in exes:
                 try:
                     norm = os.path.normcase(str(exe.resolve()))
@@ -244,7 +309,9 @@ class KernelManager:
         dest = (self.kernels_dir / folder).resolve()
         if dest.exists():
             raise ValueError(f"目标目录已存在: {dest.name}")
-        if src.is_file() and src.suffix.lower() == ".zip":
+        is_zip = src.is_file() and src.suffix.lower() == ".zip"
+        is_tar = src.is_file() and _is_tar_archive(src)
+        if is_zip or is_tar:
             exp = str(expected_sha256 or "").strip().lower()
             if exp:
                 actual = kernel_mod.sha256_file(src).lower()
@@ -252,21 +319,26 @@ class KernelManager:
                     raise ValueError(f"SHA-256 校验失败（实际 {actual[:12]}…，期望 {exp[:12]}…）")
             dest.mkdir(parents=True, exist_ok=False)
             try:
-                _safe_extract_zip(src, dest)
-                exes = list(dest.rglob("chrome.exe"))
+                if is_zip:
+                    _safe_extract_zip(src, dest)
+                else:
+                    _safe_extract_tar(src, dest)
+                exes = _find_installed_exes(dest)
                 if not exes:
-                    raise ValueError("压缩包内未找到 chrome.exe")
+                    raise ValueError("压缩包内未找到 chrome.exe / chrome / chromium")
             except Exception:
                 shutil.rmtree(dest, ignore_errors=True)
                 raise
             exe = exes[0]
+            _chmod_exec(exe)
         elif src.is_dir():
-            if not list(src.rglob("chrome.exe")):
-                raise ValueError("源目录内未找到 chrome.exe")
+            if not _find_installed_exes(src):
+                raise ValueError("源目录内未找到 chrome.exe / chrome / chromium")
             shutil.copytree(src, dest, dirs_exist_ok=False)
-            exe = sorted(dest.rglob("chrome.exe"), key=lambda p: str(p).lower())[0]
+            exe = _find_installed_exes(dest)[0]
+            _chmod_exec(exe)
         else:
-            raise ValueError("仅支持 .zip 压缩包或包含 chrome.exe 的目录")
+            raise ValueError("仅支持 .zip / .tar.gz / .tar.xz 压缩包或包含 Chromium 可执行文件的目录")
         with self._lock:
             self._cache.clear()
         return self._inspect(exe, "local", folder)

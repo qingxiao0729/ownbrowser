@@ -1,0 +1,50 @@
+services:
+  ownbrowser:
+    build:
+      context: .
+      args:
+        INSTALL_SYSTEM_CHROMIUM: ${INSTALL_SYSTEM_CHROMIUM:-1}
+    container_name: ownbrowser
+    shm_size: "1gb"
+    restart: unless-stopped
+    ports:
+      - "${OB_PORT:-8765}:8765"
+      - "${OB_NOVNC_PORT:-6080}:6080"
+    environment:
+      - OB_PORT=8765
+      - OB_DISPLAY_MODE=${OB_DISPLAY_MODE:-headless}
+      - OB_HEADLESS=${OB_HEADLESS:-}
+      - OB_SCREEN_SIZE=${OB_SCREEN_SIZE:-1920x1080}
+      - OB_NOVNC_PORT=6080
+      - OB_NOVNC_URL=${OB_NOVNC_URL:-}
+      - OB_VNC_PASSWORD=${OB_VNC_PASSWORD:-}
+      - OB_AUTH_TOKEN=${OB_AUTH_TOKEN:-}
+      - OB_AUTH_USER=${OB_AUTH_USER:-admin}
+      - OB_AUTH_PASSWORD=${OB_AUTH_PASSWORD:-}
+      - OB_TRUST_PROXY=${OB_TRUST_PROXY:-0}
+      - OB_DISABLE_DEV_SHM_USAGE=${OB_DISABLE_DEV_SHM_USAGE:-1}
+      - OB_EXTRA_CHROME_ARGS=${OB_EXTRA_CHROME_ARGS:-}
+    volumes:
+      - ./data:/app/data
+      - ./kernels:/app/kernels
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: ownbrowser-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - ownbrowser
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - OB_DOMAIN=${OB_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

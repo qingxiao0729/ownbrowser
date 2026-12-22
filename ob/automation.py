@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import threading
 import time
@@ -58,11 +59,18 @@ def _audit_record(vault: Path, event: dict[str, Any]) -> None:
 class AutomationApi:
     """一个受 token 保护的 127.0.0.1 HTTP 服务。"""
 
-    def __init__(self, store, sessions, vault: Path, port: int = 0):
+    def __init__(self, store, sessions, vault: Path, port: int = 0, host: str | None = None):
         self.store = store
         self.sessions = sessions
         self.vault = Path(vault)
-        self.port = port
+        self.host = str(host or os.environ.get("OB_AUTOMATION_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+        if port:
+            self.port = int(port)
+        else:
+            try:
+                self.port = int(os.environ.get("OB_AUTOMATION_PORT") or 0)
+            except ValueError:
+                self.port = 0
         self.access_token = ""
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
@@ -74,7 +82,7 @@ class AutomationApi:
     def status(self) -> dict[str, Any]:
         return {
             "state": "running" if self.server else "stopped",
-            "endpoint": f"http://127.0.0.1:{self.port}" if self.server else None,
+            "endpoint": f"http://{self.host}:{self.port}" if self.server else None,
             "hasToken": bool(self.access_token),
             "startedAt": self.started_at,
         }
@@ -85,7 +93,7 @@ class AutomationApi:
                 raise AutomationError("ALREADY_RUNNING", "本地自动化 API 已经在运行；如需新令牌，请先停止后重新启动")
             self.access_token = secrets.token_urlsafe(32)
             handler = self._make_handler()
-            self.server = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
+            self.server = ThreadingHTTPServer((self.host, self.port), handler)
             self.server.daemon_threads = True
             self.port = self.server.server_address[1]
             self.thread = threading.Thread(target=self.server.serve_forever, name="ob-automation", daemon=True)

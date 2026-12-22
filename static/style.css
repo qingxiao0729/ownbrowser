@@ -830,6 +830,13 @@ main{flex:1;display:flex;min-height:0;overflow:hidden}
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
+#auth-modal{z-index: 80}
+.auth-card{width: min(440px, 92vw)}
+.auth-err{
+  color: #ff8e88;
+  font-size: 12px;
+  margin-top: 8px;
+}
 
 /* ---- 徽章 ---- */
 .sp-badge{

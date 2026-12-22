@@ -1,0 +1,6 @@
+*.sh text eol=lf
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/ownbrowser.service text eol=lf
+deploy/.env.example text eol=lf

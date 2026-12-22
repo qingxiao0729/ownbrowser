@@ -108,6 +108,7 @@ class Fingerprint:
     location: LocationSpec = field(default_factory=LocationSpec)
 
     # ---- 启动 ----
+    headless: str = "auto"  # auto | new | off
     start_url: str = ""
     extra_args: list[str] = field(default_factory=list)
 
@@ -171,6 +172,15 @@ def _coerce_field(name: str, value: Any) -> Any:
         return [str(x) for x in (value or [])]
     if name == "extra_args":
         return [str(x) for x in value]
+    if name == "headless":
+        if isinstance(value, bool):
+            return "new" if value else "off"
+        s = str(value or "").strip().lower()
+        if s in ("new", "true", "1", "headless"):
+            return "new"
+        if s in ("off", "false", "0", "headed"):
+            return "off"
+        return "auto"
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):

@@ -24,6 +24,8 @@
   "btn.trash": "Move to Trash",
   "btn.delete": "Delete",
   "btn.open_data": "Open Data Dir",
+  "btn.novnc": "Remote Desktop",
+  "btn.logout": "Logout",
   "btn.font_audit": "Audit Fonts",
   "btn.apply_hw": "Apply Template",
   "tab.basic": "Identity & Locale",
@@ -57,5 +59,7 @@
   "ws.visit": "Navigate All",
   "mcp.sessions": "MCP Sessions",
   "mcp.session_start": "Start Session",
-  "hw.title": "Hardware Profile Template"
+  "hw.title": "Hardware Profile Template",
+  "auth.title": "Console Authentication",
+  "auth.submit": "Sign In"
 }

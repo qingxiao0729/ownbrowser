@@ -74,12 +74,20 @@ class SessionManager:
             "kernel": getattr(self.kernel, "get", lambda k, d=None: d)("engine", "system-chromium"),
             "kernel_version": self.kernel.version,
             "native": self.kernel.native,
+            "headless": bool(self._meta.get(pid, {}).get("headless", False)),
+            "headless_reason": self._meta.get(pid, {}).get("headless_reason", ""),
             "emulation": self._meta.get(pid, {}).get("emulation"),
             "inject_id": self._meta.get(pid, {}).get("inject_id"),
         }
 
     # ---------- 启动 ----------
-    def launch(self, pid: str, url: str | None = None, connect: bool = True) -> dict[str, Any]:
+    def launch(
+        self,
+        pid: str,
+        url: str | None = None,
+        connect: bool = True,
+        headless: str | bool | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             prof = self.store.get(pid)
             if not prof:
@@ -109,7 +117,7 @@ class SessionManager:
                     geo_identity = None
 
             user_data_dir = self.store.chrome_profile_dir(pid)
-            inst = BrowserInstance(prof, self.chrome_exe, user_data_dir)
+            inst = BrowserInstance(prof, self.chrome_exe, user_data_dir, headless=headless)
             inst.launch(connect=connect)
             self._instances[pid] = inst
 
@@ -142,6 +150,8 @@ class SessionManager:
                 "emulation": emu_stats,
                 "inject_id": inject_id,
                 "native": native,
+                "headless": inst.is_headless,
+                "headless_reason": inst.headless_reason,
                 "geo_identity": geo_identity,
             }
 

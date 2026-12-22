@@ -16,21 +16,48 @@
 from __future__ import annotations
 
 import hashlib
+import mmap
 import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 # 内核候选顺序：动态扫描 paths.kernels_root()（优先 fc150 > fc144 > 其他），其次系统 Chrome / Edge
-_SYSTEM_CANDIDATES = [
+_WINDOWS_SYSTEM_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Chromium\Application\chrome.exe",
 ]
+_LINUX_SYSTEM_CANDIDATES = [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/microsoft-edge",
+    "/usr/bin/microsoft-edge-stable",
+    "/opt/google/chrome/chrome",
+    "/opt/chromium/chrome",
+    "/snap/bin/chromium",
+]
+_MACOS_SYSTEM_CANDIDATES = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+]
+if os.name == "nt":
+    _SYSTEM_CANDIDATES = list(_WINDOWS_SYSTEM_CANDIDATES)
+elif sys.platform == "darwin":
+    _SYSTEM_CANDIDATES = list(_MACOS_SYSTEM_CANDIDATES)
+else:
+    _SYSTEM_CANDIDATES = list(_LINUX_SYSTEM_CANDIDATES)
+
+_POSIX_EXE_NAMES = {"chrome", "chromium", "chromium-browser", "google-chrome"}
+_SKIP_SCAN_DIRS = {"locales", "resources", "MEIPASS", "__pycache__"}
 SWITCHES = [
     "--fingerprint=",
     "--fingerprint-platform=",
@@ -79,40 +106,115 @@ class KernelInfo(dict):
             raise AttributeError(name)
 
 
+def iter_kernel_executables(
+    root: Path,
+    platform_name: str | None = None,
+    require_exec: bool = False,
+) -> list[Path]:
+    """扫描目录下的 Chromium 可执行文件（兼容 Windows chrome.exe 与 Linux/macOS chrome/chromium）。"""
+    base = Path(root)
+    if not base.is_dir():
+        return []
+    plat = (platform_name or os.name).lower()
+    if plat in ("nt", "win32", "windows"):
+        return sorted([p for p in base.rglob("chrome.exe") if p.is_file()], key=lambda p: str(p).lower())
+
+    out: list[Path] = []
+    for cur, dirs, files in os.walk(base):
+        dirs[:] = [d for d in sorted(dirs) if d not in _SKIP_SCAN_DIRS]
+        for fname in sorted(files):
+            if fname.lower() not in _POSIX_EXE_NAMES:
+                continue
+            p = Path(cur) / fname
+            if not p.is_file():
+                continue
+            if require_exec and os.name != "nt" and not os.access(p, os.X_OK):
+                continue
+            out.append(p)
+    out.sort(key=lambda p: str(p).lower())
+    return out
+
+
 def _file_version(exe: str) -> str:
-    """读 PE 里的 FileVersion（Windows）。"""
+    """读内核版本号：Windows 读 PE FileVersion，Linux/macOS 从路径或 --version 提取。"""
+    if os.name == "nt":
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"(Get-Item '{exe}').VersionInfo.FileVersion"],
+                capture_output=True, text=True, timeout=20,
+            ).stdout.strip()
+            if out:
+                return out
+        except Exception:
+            pass
+        return ""
+    guessed = _guess_version_from_path(exe)
+    if guessed:
+        return guessed
     try:
-        out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             f"(Get-Item '{exe}').VersionInfo.FileVersion"],
-            capture_output=True, text=True, timeout=20,
-        ).stdout.strip()
-        if out:
-            return out
+        if os.access(exe, os.X_OK):
+            out = subprocess.run(
+                [exe, "--version"],
+                capture_output=True, text=True, timeout=5,
+            ).stdout.strip()
+            m = re.search(r"(\d+\.\d+\.\d+\.\d+)", out)
+            if m:
+                return m.group(1)
     except Exception:
         pass
     return ""
 
 
-def scan_native_switches(exe: str) -> list[str]:
-    """用 mmap 扫描相邻 chrome.dll 支持的原生开关名（不带前导 '--'）。"""
-    import mmap
+def _switch_scan_candidates(exe_path: Path) -> list[Path]:
+    """返回需要用 mmap 扫描原生开关的二进制候选列表。"""
+    dll = exe_path.with_name("chrome.dll")
+    if dll.is_file():
+        return [dll]
+    cands: list[Path] = []
+    if exe_path.is_file():
+        cands.append(exe_path)
+        try:
+            size = exe_path.stat().st_size
+            if 0 < size < 8192:
+                head = exe_path.read_bytes()
+                if head.startswith(b"#!"):
+                    text = head.decode("utf-8", errors="ignore")
+                    for m in re.finditer(r'["\']?(/[A-Za-z0-9_./+-]+)["\']?', text):
+                        ref = Path(m.group(1))
+                        if ref != exe_path and ref.is_file() and ref not in cands:
+                            if ref.name.lower() in _POSIX_EXE_NAMES or ref.suffix == ".so":
+                                cands.append(ref)
+        except Exception:
+            pass
+    libso = exe_path.with_name("libchrome.so")
+    if libso.is_file() and libso not in cands:
+        cands.append(libso)
+    return cands
 
-    dll = Path(exe).with_name("chrome.dll")
-    if not dll.is_file():
+
+def scan_native_switches(exe: str) -> list[str]:
+    """用 mmap 扫描相邻 chrome.dll 或 Linux 单二进制 chrome 支持的原生开关名（不带前导 '--'）。"""
+    exe_path = Path(exe)
+    cands = _switch_scan_candidates(exe_path)
+    if not cands:
         return []
+    found_set: set[str] = set()
     found: list[str] = []
-    try:
-        size = dll.stat().st_size
-        if size <= 0:
-            return []
-        with open(dll, "rb") as f:
-            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                for tok in _KNOWN_SWITCH_TOKENS:
-                    if mm.find(tok) != -1:
-                        found.append(tok.decode("ascii"))
-    except Exception:
-        return []
+    for target in cands:
+        try:
+            size = target.stat().st_size
+            if size <= 0:
+                continue
+            with open(target, "rb") as f:
+                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                    for tok in _KNOWN_SWITCH_TOKENS:
+                        name = tok.decode("ascii")
+                        if name not in found_set and mm.find(tok) != -1:
+                            found_set.add(name)
+                            found.append(name)
+        except Exception:
+            continue
     return found
 
 
@@ -176,7 +278,7 @@ def find_kernel(prefer: str = "auto", explicit: str | None = None) -> KernelInfo
         base = kernels_root()
         if not base.is_dir():
             return None
-        exes = sorted(base.rglob("chrome.exe"), key=_kernel_sort_key)
+        exes = sorted(iter_kernel_executables(base), key=_kernel_sort_key)
         for exe in exes:
             if path_has_native_switches(str(exe)):
                 return describe_kernel(str(exe))
@@ -189,9 +291,18 @@ def find_kernel(prefer: str = "auto", explicit: str | None = None) -> KernelInfo
         for c in _SYSTEM_CANDIDATES:
             if Path(c).is_file():
                 return describe_kernel(c)
-        found = shutil.which("chrome") or shutil.which("chromium") or shutil.which("msedge")
-        if found:
-            return describe_kernel(found)
+        for cmd in (
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+            "chrome",
+            "msedge",
+            "microsoft-edge",
+        ):
+            found = shutil.which(cmd)
+            if found:
+                return describe_kernel(found)
         return None
 
     if prefer in ("native", "fc", "fingerprint"):

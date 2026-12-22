@@ -20,6 +20,8 @@
   <div class="sub" data-i18n="app.sub">自建指纹浏览器 · 本地 Chromium 实例</div>
   <div class="spacer"></div>
   <button type="button" id="btn-top-open-data" class="btn ghost sm desktop-only hidden" data-i18n="btn.open_data">打开数据目录</button>
+  <a id="btn-top-novnc" class="btn ghost sm hidden" target="_blank" rel="noopener noreferrer" data-i18n="btn.novnc">远程桌面</a>
+  <button type="button" id="btn-top-logout" class="btn ghost sm hidden" data-i18n="btn.logout">退出登录</button>
   <select id="lang-switch" class="lang-switch" aria-label="Language">
     <option value="zh-CN">中文</option>
     <option value="en-US">English</option>
@@ -226,6 +228,13 @@
                 <select id="f-network_identity_mode">
                   <option value="manual">manual（用下面手填的语言/时区）</option>
                   <option value="proxy">proxy（按代理出口国家自动推导）</option>
+                </select>
+              </label>
+              <label class="field"><span>显示模式（headless）</span>
+                <select id="f-headless">
+                  <option value="auto">auto（自动：无显示器时无头）</option>
+                  <option value="off">off（有头窗口 / Xvfb）</option>
+                  <option value="new">new（无头 --headless=new）</option>
                 </select>
               </label>
             </div>
@@ -702,6 +711,32 @@
     </div>
   </section>
 </main>
+
+<div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+  <div class="modal-card auth-card">
+    <h3 id="auth-modal-title" data-i18n="auth.title">控制台访问验证</h3>
+    <p class="hint" id="auth-hint" style="margin:0 0 14px">当前实例已启用访问鉴权，请输入访问令牌或账号密码。</p>
+    <form id="auth-form">
+      <div id="auth-token-wrap">
+        <label class="field"><span>API Token</span>
+          <input id="auth-token-input" type="password" autocomplete="current-password" placeholder="粘贴 OB_AUTH_TOKEN">
+        </label>
+      </div>
+      <div id="auth-pass-wrap">
+        <label class="field"><span>用户名</span>
+          <input id="auth-user-input" type="text" autocomplete="username" value="admin">
+        </label>
+        <label class="field"><span>密码</span>
+          <input id="auth-pass-input" type="password" autocomplete="current-password" placeholder="输入 OB_AUTH_PASSWORD">
+        </label>
+      </div>
+      <div id="auth-error" class="auth-err hidden" role="alert"></div>
+      <div class="row">
+        <button type="submit" id="btn-auth-submit" class="btn primary" data-i18n="auth.submit">登录</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
